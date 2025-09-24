@@ -1,390 +1,331 @@
 /**
- * Configuration Manager for multi-chain faucet deployment
- * Centralizes all configuration management with feature toggles
+ * Simplified Configuration Manager
+ * Loads and manages the unified configuration
  */
 
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
-import FeatureConfig from './FeatureConfig.js';
-import TokenConfigLoader from './TokenConfigLoader.js';
-import SecureKeyManager from './SecureKeyManager.js';
-import { stringToPath } from '@cosmjs/crypto';
+import appConfig from '../config/app.config.js';
+import logger, { logProcessStart, logProcessComplete, logProcessError, logConfigChange } from './utils/logger.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 class ConfigManager {
-    constructor() {
-        this.featureConfig = null;
-        this.tokenLoader = null;
-        this.secureKeyManager = null;
-        this.config = null;
-        this.initialized = false;
+  constructor() {
+    this.config = null;
+    this.initialized = false;
+  }
+
+  /**
+   * Initialize configuration
+   */
+  async initialize() {
+    try {
+      logProcessStart('ConfigManager.initialize');
+
+      // Load base configuration
+      this.config = JSON.parse(JSON.stringify(appConfig)); // Deep clone
+
+      // Load deployed contract addresses if they exist
+      await this.loadDeployedAddresses();
+
+      // Validate configuration
+      this.validateConfiguration();
+
+      this.initialized = true;
+
+      logProcessComplete('ConfigManager.initialize', {
+        network: this.config.network.name,
+        chainId: this.config.network.chainId,
+        tokenCount: this.config.tokens.length
+      });
+
+      return this.config;
+    } catch (error) {
+      logProcessError('ConfigManager.initialize', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Load deployed contract addresses from deployment artifacts
+   */
+  async loadDeployedAddresses() {
+    try {
+      const deploymentFile = path.join(__dirname, '..', 'deployments', 'latest-deployment.json');
+
+      if (!fs.existsSync(deploymentFile)) {
+        logger.info('No deployment artifacts found, using default configuration');
+        return;
+      }
+
+      const deployment = JSON.parse(fs.readFileSync(deploymentFile, 'utf8'));
+
+      // Update AtomicMultiSend address
+      if (deployment.atomicMultiSend) {
+        const oldAddress = this.config.faucet.contracts.atomicMultiSend;
+        this.config.faucet.contracts.atomicMultiSend = deployment.atomicMultiSend;
+        logConfigChange('faucet.contracts.atomicMultiSend', oldAddress, deployment.atomicMultiSend);
+      }
+
+      // Update token contract addresses
+      if (deployment.tokens) {
+        for (const deployedToken of deployment.tokens) {
+          const token = this.config.tokens.find(t => t.symbol === deployedToken.symbol);
+          if (token) {
+            const oldAddress = token.contract.address;
+            token.contract.address = deployedToken.address;
+            logConfigChange(`tokens.${token.symbol}.address`, oldAddress, deployedToken.address);
+          }
+        }
+      }
+
+      logger.info('Loaded deployed contract addresses', {
+        atomicMultiSend: deployment.atomicMultiSend,
+        tokens: deployment.tokens?.map(t => `${t.symbol}: ${t.address}`)
+      });
+
+    } catch (error) {
+      logger.warn('Could not load deployment artifacts', { error: error.message });
+    }
+  }
+
+  /**
+   * Validate configuration
+   */
+  validateConfiguration() {
+    const errors = [];
+
+    // Check required network settings
+    if (!this.config.network.chainId) {
+      errors.push('Network chainId is required');
     }
 
-    /**
-     * Initialize configuration from environment or preset
-     */
-    async initialize(options = {}) {
-        try {
-            // Load feature configuration
-            if (options.preset) {
-                console.log(`Loading preset configuration: ${options.preset}`);
-                this.featureConfig = FeatureConfig.loadPreset(options.preset, options.overrides || {});
-            } else if (options.config) {
-                this.featureConfig = new FeatureConfig(options.config);
-            } else {
-                // Load from environment variables
-                this.featureConfig = FeatureConfig.fromEnv();
-            }
-
-            // Build main configuration
-            this.config = this.buildConfiguration();
-
-            // Initialize secure key manager if needed
-            if (this.requiresKeys()) {
-                this.secureKeyManager = new SecureKeyManager();
-                await this.secureKeyManager.initialize();
-                this.attachKeyManagement();
-            }
-
-            // Load token configuration if EVM or Cosmos tokens are enabled
-            if (this.featureConfig.isEnabled('evm') || this.featureConfig.isEnabled('cosmos')) {
-                await this.loadTokenConfiguration();
-            }
-
-            this.initialized = true;
-            console.log('Configuration manager initialized successfully');
-            this.logEnabledFeatures();
-
-            return this.config;
-        } catch (error) {
-            console.error('Failed to initialize configuration:', error);
-            throw error;
-        }
+    if (!this.config.network.endpoints.evm.rpc) {
+      errors.push('EVM RPC endpoint is required');
     }
 
-    /**
-     * Build main configuration object from feature config
-     */
-    buildConfiguration() {
-        const features = this.featureConfig.features;
-        const network = this.featureConfig.network;
-        const endpoints = this.featureConfig.endpoints;
-
-        const config = {
-            port: process.env.PORT || 8088,
-
-            db: features.rateLimiting.enabled ? {
-                path: process.env.DB_PATH || '.faucet/history.db'
-            } : null,
-
-            project: {
-                name: process.env.PROJECT_NAME || `${network.name} Faucet`,
-                logo: process.env.PROJECT_LOGO || 'https://raw.githubusercontent.com/cosmos/chain-registry/master/cosmoshub/images/atom.svg',
-                deployer: process.env.PROJECT_DEPLOYER || 'Devnet Team'
-            },
-
-            blockchain: {
-                name: network.name,
-                type: network.type,
-                ids: {},
-                endpoints: {},
-                contracts: {},
-                sender: {},
-                tx: {
-                    amounts: [],
-                    fee: {}
-                },
-                limit: {}
-            },
-
-            features: this.featureConfig.features
-        };
-
-        // Configure blockchain IDs
-        if (features.evm.enabled) {
-            config.blockchain.ids.chainId = network.chainId;
-        }
-        if (features.cosmos.enabled) {
-            config.blockchain.ids.cosmosChainId = network.cosmosChainId;
-        }
-
-        // Configure endpoints
-        if (features.evm.enabled && endpoints.rpc) {
-            config.blockchain.endpoints.evm_endpoint = endpoints.rpc;
-            config.blockchain.endpoints.evm_websocket = endpoints.websocket;
-            config.blockchain.endpoints.evm_explorer = endpoints.explorer;
-        }
-
-        if (features.cosmos.enabled) {
-            config.blockchain.endpoints.rpc_endpoint = endpoints.cosmos.rpc;
-            config.blockchain.endpoints.rest_endpoint = endpoints.cosmos.rest;
-            config.blockchain.endpoints.grpc_endpoint = endpoints.cosmos.grpc;
-            config.blockchain.endpoints.cosmos_explorer = endpoints.explorer;
-        }
-
-        // Configure sender options
-        if (features.cosmos.enabled) {
-            config.blockchain.sender.option = {
-                hdPaths: [stringToPath("m/44'/118'/0'/0/0")], // Standard Cosmos path
-                prefix: process.env.COSMOS_PREFIX || 'cosmos'
-            };
-        } else if (features.evm.enabled) {
-            config.blockchain.sender.option = {
-                hdPaths: [stringToPath("m/44'/60'/0'/0/0")], // Ethereum path
-                prefix: null
-            };
-        }
-
-        // Configure fees
-        if (features.evm.enabled) {
-            config.blockchain.tx.fee.evm = {
-                gasLimit: process.env.EVM_GAS_LIMIT || '100000',
-                gasPrice: process.env.EVM_GAS_PRICE || '20000000000' // 20 gwei
-            };
-        }
-
-        if (features.cosmos.enabled) {
-            config.blockchain.tx.fee.cosmos = {
-                amount: [{
-                    amount: process.env.COSMOS_FEE_AMOUNT || '5000',
-                    denom: process.env.COSMOS_FEE_DENOM || 'uatom'
-                }],
-                gas: process.env.COSMOS_GAS || '200000'
-            };
-        }
-
-        // Configure rate limiting
-        if (features.rateLimiting.enabled) {
-            config.blockchain.limit = {
-                address: features.rateLimiting.perAddress ?
-                    (parseInt(process.env.LIMIT_PER_ADDRESS) || 1) : null,
-                ip: features.rateLimiting.perIP ?
-                    (parseInt(process.env.LIMIT_PER_IP) || 10) : null,
-                window: parseInt(process.env.LIMIT_WINDOW) || 86400000, // 24 hours in ms
-                ...features.rateLimiting.customLimits
-            };
-        }
-
-        return config;
+    if (this.config.network.features.cosmos && !this.config.network.endpoints.cosmos.rpc) {
+      errors.push('Cosmos RPC endpoint is required when Cosmos is enabled');
     }
 
-    /**
-     * Load token configuration from tokens.json
-     */
-    async loadTokenConfiguration() {
-        const tokensPath = path.join(dirname(dirname(__dirname)), 'tokens.json');
+    // Check token configuration
+    for (const token of this.config.tokens) {
+      if (!token.symbol || !token.decimals) {
+        errors.push(`Invalid token configuration: ${token.symbol || 'unknown'}`);
+      }
+      if (token.faucet.enabled && !token.faucet.amountPerRequest) {
+        errors.push(`Token ${token.symbol} is enabled but has no distribution amount`);
+      }
+    }
 
-        if (!fs.existsSync(tokensPath)) {
-            console.warn('tokens.json not found, creating default configuration');
-            await this.createDefaultTokenConfig(tokensPath);
+    // Check rate limiting database path
+    if (this.config.faucet.rateLimit.enabled) {
+      const dbDir = path.dirname(this.config.faucet.rateLimit.database.path);
+      if (!fs.existsSync(dbDir)) {
+        fs.mkdirSync(dbDir, { recursive: true });
+        logger.info(`Created rate limiting database directory: ${dbDir}`);
+      }
+    }
+
+    if (errors.length > 0) {
+      throw new Error(`Configuration validation failed:\n${errors.join('\n')}`);
+    }
+
+    logger.debug('Configuration validated successfully');
+  }
+
+  /**
+   * Update configuration at runtime
+   */
+  updateConfig(updates) {
+    try {
+      logProcessStart('ConfigManager.updateConfig', { updates });
+
+      // Deep merge updates
+      this.config = this.deepMerge(this.config, updates);
+
+      // Revalidate
+      this.validateConfiguration();
+
+      logProcessComplete('ConfigManager.updateConfig');
+      return this.config;
+    } catch (error) {
+      logProcessError('ConfigManager.updateConfig', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Save deployed addresses back to configuration
+   */
+  async saveDeployedAddresses(deployment) {
+    try {
+      logProcessStart('ConfigManager.saveDeployedAddresses');
+
+      const deploymentDir = path.join(__dirname, '..', 'deployments');
+      if (!fs.existsSync(deploymentDir)) {
+        fs.mkdirSync(deploymentDir, { recursive: true });
+      }
+
+      // Save with timestamp
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const timestampFile = path.join(deploymentDir, `${timestamp}-deployment.json`);
+      fs.writeFileSync(timestampFile, JSON.stringify(deployment, null, 2));
+
+      // Save as latest
+      const latestFile = path.join(deploymentDir, 'latest-deployment.json');
+      fs.writeFileSync(latestFile, JSON.stringify(deployment, null, 2));
+
+      // Update in-memory config
+      await this.loadDeployedAddresses();
+
+      logProcessComplete('ConfigManager.saveDeployedAddresses', {
+        deployment: latestFile
+      });
+
+    } catch (error) {
+      logProcessError('ConfigManager.saveDeployedAddresses', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get specific configuration section
+   */
+  get(path) {
+    if (!this.initialized) {
+      throw new Error('ConfigManager not initialized');
+    }
+
+    const keys = path.split('.');
+    let value = this.config;
+
+    for (const key of keys) {
+      if (value && typeof value === 'object' && key in value) {
+        value = value[key];
+      } else {
+        return undefined;
+      }
+    }
+
+    return value;
+  }
+
+  /**
+   * Get token by symbol
+   */
+  getToken(symbol) {
+    return this.config.tokens.find(t => t.symbol === symbol);
+  }
+
+  /**
+   * Get enabled tokens
+   */
+  getEnabledTokens() {
+    return this.config.tokens.filter(t => t.faucet.enabled);
+  }
+
+  /**
+   * Check if feature is enabled
+   */
+  isFeatureEnabled(feature) {
+    switch (feature) {
+      case 'cosmos':
+        return this.config.network.features.cosmos;
+      case 'evm':
+        return this.config.network.features.evm;
+      case 'rateLimit':
+        return this.config.faucet.rateLimit.enabled;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Get full configuration
+   */
+  getConfig() {
+    if (!this.initialized) {
+      throw new Error('ConfigManager not initialized');
+    }
+    return this.config;
+  }
+
+  /**
+   * Export configuration for frontend
+   */
+  exportForFrontend() {
+    const safeConfig = {
+      project: {
+        name: this.config.app.name,
+        version: this.config.app.version,
+      },
+      network: {
+        name: this.config.network.name,
+        chainId: this.config.network.chainId,
+        cosmosChainId: this.config.network.cosmosChainId,
+        endpoints: {
+          evmRpc: this.config.network.endpoints.evm.rpc,
+          evmExplorer: this.config.network.endpoints.evm.explorer,
+          cosmosRpc: this.config.network.endpoints.cosmos?.rpc,
+          cosmosLcd: this.config.network.endpoints.cosmos?.lcd,
+        },
+        features: this.config.network.features,
+      },
+      tokens: this.config.tokens.map(token => ({
+        symbol: token.symbol,
+        name: token.name,
+        decimals: token.decimals,
+        logoUri: token.logoUri,
+        description: token.description,
+        category: token.category,
+        contract: {
+          address: token.contract.address,
+        },
+        faucet: {
+          enabled: token.faucet.enabled,
+          amountPerRequest: token.faucet.amountPerRequest,
         }
+      })),
+      faucet: {
+        contracts: {
+          atomicMultiSend: this.config.faucet.contracts.atomicMultiSend,
+        },
+        rateLimit: {
+          enabled: this.config.faucet.rateLimit.enabled,
+          perAddressLimit: this.config.faucet.rateLimit.perAddressLimit,
+          perIpLimit: this.config.faucet.rateLimit.perIpLimit,
+          windowMs: this.config.faucet.rateLimit.windowMs,
+        },
+        distribution: this.config.faucet.distribution,
+      }
+    };
 
-        const networkConfig = {
-            name: this.config.blockchain.name,
-            chainId: this.config.blockchain.ids.chainId,
-            cosmosChainId: this.config.blockchain.ids.cosmosChainId,
-            type: this.config.blockchain.type
-        };
+    return safeConfig;
+  }
 
-        this.tokenLoader = new TokenConfigLoader(networkConfig);
+  /**
+   * Deep merge helper
+   */
+  deepMerge(target, source) {
+    const result = { ...target };
 
-        // Load tokens based on enabled features
-        if (this.featureConfig.isEnabled('evm')) {
-            this.config.blockchain.tx.amounts = this.tokenLoader.getAllTokensForConfig();
-            const faucetConfig = this.tokenLoader.getFaucetConfig();
-            if (faucetConfig?.atomicMultiSend) {
-                this.config.blockchain.contracts.atomicMultiSend = faucetConfig.atomicMultiSend;
-            }
-        }
-
-        if (this.featureConfig.isEnabled('cosmos')) {
-            // Add Cosmos native tokens to amounts
-            const cosmosTokens = this.featureConfig.tokens.cosmos || [];
-            cosmosTokens.forEach(token => {
-                this.config.blockchain.tx.amounts.push({
-                    denom: token.denom,
-                    amount: token.amount,
-                    type: 'cosmos-native'
-                });
-            });
-        }
+    for (const key in source) {
+      if (source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])) {
+        result[key] = this.deepMerge(target[key] || {}, source[key]);
+      } else {
+        result[key] = source[key];
+      }
     }
 
-    /**
-     * Create default token configuration file
-     */
-    async createDefaultTokenConfig(tokensPath) {
-        const defaultConfig = {
-            networks: {
-                [this.config.blockchain.name]: {
-                    chainId: this.config.blockchain.ids.chainId,
-                    faucetConfig: {
-                        atomicMultiSend: null
-                    },
-                    tokens: []
-                }
-            },
-            deploymentInfo: {
-                lastUpdated: new Date().toISOString(),
-                version: "1.0.0"
-            }
-        };
-
-        fs.writeFileSync(tokensPath, JSON.stringify(defaultConfig, null, 2));
-    }
-
-    /**
-     * Attach key management functions to config
-     */
-    attachKeyManagement() {
-        const addresses = this.secureKeyManager.getAddresses();
-        this.config.derivedAddresses = addresses;
-
-        // Export key management functions
-        this.config.getPrivateKey = () => this.secureKeyManager.getPrivateKeyHex();
-        this.config.getPrivateKeyBytes = () => this.secureKeyManager.getPrivateKeyBytes();
-        this.config.getPublicKeyBytes = () => this.secureKeyManager.getPublicKeyBytes();
-        this.config.getEvmAddress = () => this.secureKeyManager.getEvmAddress();
-        this.config.getCosmosAddress = () => this.secureKeyManager.getCosmosAddress();
-        this.config.getEvmPublicKey = () => this.secureKeyManager.getEvmPublicKey();
-        this.config.validateDerivedAddresses = (expected) =>
-            this.secureKeyManager.validateAddresses(expected);
-    }
-
-    /**
-     * Check if key management is required
-     */
-    requiresKeys() {
-        return this.featureConfig.isEnabled('evm') ||
-               this.featureConfig.isEnabled('cosmos');
-    }
-
-    /**
-     * Log enabled features for debugging
-     */
-    logEnabledFeatures() {
-        console.log('\n=== Enabled Features ===');
-
-        if (this.featureConfig.isEnabled('evm')) {
-            console.log('✓ EVM Support');
-            if (this.featureConfig.isEnabled('evm.deployContracts')) {
-                console.log('  - Contract Deployment');
-            }
-            if (this.featureConfig.isEnabled('evm.atomicMultiSend')) {
-                console.log('  - Atomic Multi-Send');
-            }
-        }
-
-        if (this.featureConfig.isEnabled('cosmos')) {
-            console.log('✓ Cosmos Support');
-            if (this.featureConfig.isEnabled('cosmos.nativeTokens')) {
-                console.log('  - Native Token Distribution');
-            }
-            if (this.featureConfig.isEnabled('cosmos.ibcTransfers')) {
-                console.log('  - IBC Transfers');
-            }
-        }
-
-        if (this.featureConfig.isEnabled('walletConnect')) {
-            console.log('✓ Wallet Connection');
-            if (this.featureConfig.isEnabled('walletConnect.metamask')) {
-                console.log('  - MetaMask');
-            }
-            if (this.featureConfig.isEnabled('walletConnect.keplr')) {
-                console.log('  - Keplr');
-            }
-        }
-
-        if (this.featureConfig.isEnabled('rateLimiting')) {
-            console.log('✓ Rate Limiting');
-            if (this.featureConfig.isEnabled('rateLimiting.perAddress')) {
-                console.log('  - Per Address');
-            }
-            if (this.featureConfig.isEnabled('rateLimiting.perIP')) {
-                console.log('  - Per IP');
-            }
-        }
-
-        console.log('========================\n');
-    }
-
-    /**
-     * Get the main configuration object
-     */
-    getConfig() {
-        if (!this.initialized) {
-            throw new Error('Configuration manager not initialized');
-        }
-        return this.config;
-    }
-
-    /**
-     * Get feature configuration
-     */
-    getFeatureConfig() {
-        return this.featureConfig;
-    }
-
-    /**
-     * Check if a feature is enabled
-     */
-    isFeatureEnabled(featurePath) {
-        return this.featureConfig?.isEnabled(featurePath) || false;
-    }
-
-    /**
-     * Update configuration at runtime
-     */
-    async updateConfig(updates) {
-        Object.assign(this.config, updates);
-
-        // Reload token configuration if needed
-        if (updates.blockchain?.tx?.amounts) {
-            await this.loadTokenConfiguration();
-        }
-    }
-
-    /**
-     * Export configuration for frontend
-     */
-    exportForFrontend() {
-        const safeConfig = {
-            project: this.config.project,
-            blockchain: {
-                name: this.config.blockchain.name,
-                type: this.config.blockchain.type,
-                ids: this.config.blockchain.ids,
-                endpoints: {
-                    ...this.config.blockchain.endpoints,
-                    // Remove sensitive endpoints
-                    grpc_endpoint: undefined
-                },
-                tx: {
-                    amounts: this.config.blockchain.tx.amounts.map(token => ({
-                        ...token,
-                        // Remove sensitive data
-                        privateKey: undefined,
-                        mnemonic: undefined
-                    }))
-                }
-            },
-            features: {
-                evm: this.featureConfig.features.evm.enabled,
-                cosmos: this.featureConfig.features.cosmos.enabled,
-                walletConnect: this.featureConfig.features.walletConnect,
-                ui: this.featureConfig.features.ui
-            }
-        };
-
-        return safeConfig;
-    }
+    return result;
+  }
 }
 
-// Singleton instance
+// Export singleton instance
 const configManager = new ConfigManager();
-
 export default configManager;
