@@ -1,9 +1,9 @@
-import { keccak_256 } from '@noble/hashes/sha3';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { mnemonicToSeedSync, validateMnemonic } from 'bip39';
-import { BIP32Factory } from 'bip32';
-import * as ecc from 'tiny-secp256k1';
+import { keccak_256 } from '@noble/hashes/sha3';
 import { bech32 } from 'bech32';
+import { BIP32Factory } from 'bip32';
+import { mnemonicToSeedSync, validateMnemonic } from 'bip39';
+import * as ecc from 'tiny-secp256k1';
 
 const bip32 = BIP32Factory(ecc);
 
@@ -12,10 +12,15 @@ class SecureKeyManager {
     this._keys = new Map();
     this._addressCache = null;
     this._initialized = false;
+    this._prefix = 'republic';
   }
 
-  async initialize() {
+  async initialize(options = {}) {
     if (this._initialized) return;
+
+    if (options.prefix) {
+      this._prefix = options.prefix;
+    }
 
     const mnemonic = process.env.MNEMONIC;
     if (!mnemonic) {
@@ -45,19 +50,19 @@ class SecureKeyManager {
     this._addressCache = {
       evm: {
         address: evmAddress,
-        publicKey: '0x' + Buffer.from(publicKeyBytesCompressed).toString('hex')
+        publicKey: `0x${Buffer.from(publicKeyBytesCompressed).toString('hex')}`,
       },
       cosmos: {
         address: cosmosAddress,
-        publicKey: Buffer.from(publicKeyBytesCompressed).toString('hex')
-      }
+        publicKey: Buffer.from(publicKeyBytesCompressed).toString('hex'),
+      },
     };
 
     this._keys.set('privateKey', privateKeyBytes);
     this._keys.set('publicKey', publicKeyBytesCompressed);
-    
+
     this._initialized = true;
-    
+
     console.log(' SecureKeyManager initialized successfully');
     console.log(' EVM Address:', evmAddress);
     console.log(' Cosmos Address:', cosmosAddress);
@@ -66,7 +71,7 @@ class SecureKeyManager {
   _deriveEvmAddress(publicKeyBytes) {
     const publicKeyWithoutPrefix = publicKeyBytes.slice(1);
     const addressBytes = keccak_256(publicKeyWithoutPrefix).slice(-20);
-    return '0x' + Buffer.from(addressBytes).toString('hex');
+    return `0x${Buffer.from(addressBytes).toString('hex')}`;
   }
 
   _deriveCosmosAddress(evmAddressHex) {
@@ -74,13 +79,13 @@ class SecureKeyManager {
     // Just encode the EVM address bytes in bech32 format
     const addressBytes = Buffer.from(evmAddressHex.replace('0x', ''), 'hex');
     const words = bech32.toWords(addressBytes);
-    return bech32.encode('cosmos', words);
+    return bech32.encode(this._prefix, words);
   }
 
   getPrivateKeyHex() {
     this._ensureInitialized();
     const privateKey = this._keys.get('privateKey');
-    return '0x' + Buffer.from(privateKey).toString('hex');
+    return `0x${Buffer.from(privateKey).toString('hex')}`;
   }
 
   getPrivateKeyBytes() {
@@ -115,7 +120,7 @@ class SecureKeyManager {
 
   validateAddresses(expectedAddresses) {
     this._ensureInitialized();
-    
+
     const current = this._addressCache;
     const errors = [];
 
@@ -128,11 +133,13 @@ class SecureKeyManager {
     }
 
     if (expectedCosmos && expectedCosmos !== current.cosmos.address) {
-      errors.push(`Cosmos address mismatch: expected ${expectedCosmos}, got ${current.cosmos.address}`);
+      errors.push(
+        `Cosmos address mismatch: expected ${expectedCosmos}, got ${current.cosmos.address}`
+      );
     }
 
     if (errors.length > 0) {
-      throw new Error('Address validation failed:\n' + errors.join('\n'));
+      throw new Error(`Address validation failed:\n${errors.join('\n')}`);
     }
 
     console.log(' Address validation successful');
@@ -144,10 +151,10 @@ class SecureKeyManager {
       const privateKey = this._keys.get('privateKey');
       privateKey.fill(0);
     }
-    
+
     this._keys.clear();
     this._initialized = false;
-    
+
     console.log(' Sensitive key data cleared from memory');
   }
 

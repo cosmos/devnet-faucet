@@ -1,140 +1,154 @@
 <template>
-  <div id="app">
+  <div id="app" class="bg-black min-h-screen">
     <Header />
-    <div class="container">
+    <div class="mx-auto max-w-7xl px-3 sm:px-4 md:px-6 lg:px-8">
+      <h1 class="font-semibold text-center text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-[80px] leading-[1.1] tracking-[-0.05em] mb-8 sm:mb-10 md:mb-12 mt-6 sm:mt-8 bg-[linear-gradient(260.47deg,#B4B4B4_48.52%,#FFFFFF_79.81%)] bg-clip-text text-transparent [-webkit-background-clip:text] [-webkit-text-fill-color:transparent] [text-shadow:0px_2px_3px_rgba(255,255,255,0.75)_inset,0px_1px_1px_rgba(255,255,255,1)_inset] px-2">
+        REP FAUCET
+      </h1>
       <!-- Wallet conflict warning -->
-      <div v-if="showWalletWarning" class="alert alert-warning alert-dismissible fade show mb-3" role="alert">
-        <i class="fas fa-exclamation-triangle me-2"></i>
+      <div v-if="showWalletWarning" class="alert alert-warning alert-dismissible fade show mb-4 sm:mb-6 mx-2 sm:mx-0" role="alert">
+        <i class="fas fa-exclamation-triangle"></i>
         <strong>Multiple Wallet Extensions Detected</strong>
         <p class="mb-2 mt-2">You have multiple wallet extensions installed which may cause connection issues.</p>
         <p class="mb-0">For best results, disable all wallet extensions except the one you want to use (e.g., MetaMask).</p>
         <button type="button" class="btn-close" @click="showWalletWarning = false" aria-label="Close"></button>
       </div>
       <Tabs />
+
+      <div class="w-full max-w-7xl mx-auto px-2 sm:px-4 md:px-6 lg:px-8 py-8 sm:py-10 md:py-12 lg:py-16 xl:py-20">
+        <div class="w-full max-w-6xl mx-auto">
+          <DividerLine class="w-full h-auto" />
+        </div>
+      </div>
+
+      <FAQs />
     </div>
-    <TransactionModal />
+    <Footer />
   </div>
 </template>
 
 <script setup>
-import { onMounted, provide, ref } from 'vue'
-import { createAppKit } from '@reown/appkit'
-import { mainnet } from '@reown/appkit/networks'
-import { WagmiAdapter } from '@reown/appkit-adapter-wagmi'
-import Header from './components/Header.vue'
-import Tabs from './components/Tabs.vue'
-import TransactionModal from './components/TransactionModal.vue'
-import { useConfig } from './composables/useConfig'
-import { useWalletStore } from './composables/useWalletStore'
+import { createAppKit } from '@reown/appkit';
+import { WagmiAdapter } from '@reown/appkit-adapter-wagmi';
+import { onMounted, provide, ref } from 'vue';
+import FAQs from './components/FAQs.vue';
+import Footer from './components/Footer.vue';
+import Header from './components/Header.vue';
+import Tabs from './components/Tabs.vue';
+import { useConfig } from './composables/useConfig';
+import { useWalletStore } from './composables/useWalletStore';
+import DividerLine from './svg/DividerLine.vue';
 
 // Load configuration
-const { config, loadConfig } = useConfig()
-const walletStore = useWalletStore()
+const { config, loadConfig } = useConfig();
+const walletStore = useWalletStore();
 
 // Initialize Reown AppKit - use ref to make it reactive
-const modal = ref(null)
-const showWalletWarning = ref(false)
+const modal = ref(null);
+const showWalletWarning = ref(false);
 
 // Provide the modal ref immediately during setup
-provide('appKitModal', modal)
+provide('appKitModal', modal);
 
 // Also provide a simple open function
 const openAppKitModal = () => {
-  if (modal.value && modal.value.open) {
-    modal.value.open()
+  if (modal.value?.open) {
+    modal.value.open();
   }
-}
-provide('openAppKitModal', openAppKitModal)
+};
+provide('openAppKitModal', openAppKitModal);
 
 // Provide disconnect function
 const disconnectAppKit = async () => {
-  if (modal.value && modal.value.disconnect) {
-    await modal.value.disconnect()
+  if (modal.value?.disconnect) {
+    await modal.value.disconnect();
   }
-}
-provide('disconnectAppKit', disconnectAppKit)
+};
+provide('disconnectAppKit', disconnectAppKit);
 
 onMounted(async () => {
   try {
-    await loadConfig()
+    await loadConfig();
     // Only log essential info
-    if (config.value && config.value.network) {
-      console.log('Faucet configured for network:', config.value.network.evm.chainId)
+    if (config.value?.network) {
+      console.log('Faucet configured for network:', config.value.network.evm.chainId);
     }
   } catch (error) {
-    console.error('Failed to load config:', error)
-    return
+    console.error('Failed to load config:', error);
+    return;
   }
-  
-  if (config.value && config.value.network) {
+
+  if (config.value?.network) {
     // Check if mobile
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
-    
+    const _isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
     // Configure custom network based on config
     const customNetwork = {
       id: config.value.network.evm.chainId,
-      name: 'Cosmos EVM Devnet-1',
+      name: 'Republic AI Devnet',
       nativeCurrency: {
         name: 'ATOM',
         symbol: 'ATOM',
-        decimals: 18
+        decimals: 18,
       },
       rpcUrls: {
         default: {
-          http: [config.value.network.evm.rpc]
-        }
+          http: [config.value.network.evm.rpc],
+        },
       },
       blockExplorers: {
         default: {
           name: 'Blockscout',
-          url: config.value.network.evm.explorer || 'https://evm-devnet-1.cloud.blockscout.com'
-        }
+          url: config.value.network.evm.explorer || 'https://evm-devnet-1.cloud.blockscout.com',
+        },
       },
-      testnet: true
-    }
-    
+      testnet: true,
+    };
+
     // Create metadata
     const metadata = {
-      name: 'Cosmos EVM Faucet',
-      description: 'Token distribution faucet for Cosmos EVM Devnet',
-      url: 'https://faucet.basementnodes.ca',
-      icons: ['https://faucet.basementnodes.ca/favicon.svg']
-    }
-    
+      name: 'Republic AI Devnet Faucet',
+      description: 'Token distribution faucet for Republic AI Devnet',
+      url: 'https://faucet.republicai.io',
+      icons: ['https://faucet.republicai.io/favicon.svg'],
+    };
+
     // Create Wagmi adapter
     const wagmiAdapter = new WagmiAdapter({
       networks: [customNetwork],
-      projectId: import.meta.env.VITE_REOWN_PROJECT_ID || 'YOUR_PROJECT_ID'
-    })
-    
+      projectId: import.meta.env.VITE_REOWN_PROJECT_ID || 'YOUR_PROJECT_ID',
+    });
+
     // Create AppKit modal with enhanced error handling
     try {
       // Check for conflicting wallet extensions
       try {
         if (window.ethereum) {
           // Log available providers
-          const providers = window.ethereum.providers || [window.ethereum]
-          console.log(`Found ${providers.length} wallet provider(s)`)
-          
+          const providers = window.ethereum.providers || [window.ethereum];
+          console.log(`Found ${providers.length} wallet provider(s)`);
+
           // If multiple providers exist, try to find MetaMask or a preferred one
           if (window.ethereum.providers && window.ethereum.providers.length > 1) {
-            console.warn('Multiple wallet providers detected. This may cause connection issues.')
-            showWalletWarning.value = true
+            console.warn('Multiple wallet providers detected. This may cause connection issues.');
+            showWalletWarning.value = true;
             // Try to find MetaMask specifically
-            const metamaskProvider = window.ethereum.providers.find(p => p.isMetaMask && !p.isBraveWallet)
+            const metamaskProvider = window.ethereum.providers.find(
+              (p) => p.isMetaMask && !p.isBraveWallet
+            );
             if (metamaskProvider) {
-              console.log('Using MetaMask provider')
+              console.log('Using MetaMask provider');
             }
           }
         }
       } catch (providerError) {
-        console.warn('Error checking wallet providers:', providerError.message)
+        console.warn('Error checking wallet providers:', providerError.message);
         // The error about "Cannot set property ethereum" is expected when multiple wallets conflict
         if (providerError.message.includes('Cannot set property ethereum')) {
-          showWalletWarning.value = true
+          showWalletWarning.value = true;
         }
       }
-      
+
       const appKitInstance = createAppKit({
         adapters: [wagmiAdapter],
         networks: [customNetwork],
@@ -145,7 +159,7 @@ onMounted(async () => {
           email: false,
           socials: false,
           swaps: false,
-          onramp: false
+          onramp: false,
         },
         // Mobile-optimized configuration
         defaultChain: customNetwork,
@@ -155,7 +169,7 @@ onMounted(async () => {
           // Prefer injected wallets when multiple are available
           qrModalOptions: {
             themeVariables: {
-              '--wcm-z-index': '10000'
+              '--wcm-z-index': '10000',
             },
             // Mobile-specific options
             mobileWallets: [
@@ -164,77 +178,76 @@ onMounted(async () => {
                 name: 'MetaMask',
                 links: {
                   native: 'metamask://',
-                  universal: 'https://metamask.app.link'
-                }
+                  universal: 'https://metamask.app.link',
+                },
               },
               {
                 id: 'trust',
                 name: 'Trust Wallet',
                 links: {
                   native: 'trust://',
-                  universal: 'https://link.trustwallet.com'
-                }
-              }
-            ]
-          }
-        }
-      })
-      
+                  universal: 'https://link.trustwallet.com',
+                },
+              },
+            ],
+          },
+        },
+      });
+
       // Update the ref value
-      modal.value = appKitInstance
-      console.log('Wallet connector initialized')
+      modal.value = appKitInstance;
+      console.log('Wallet connector initialized');
     } catch (error) {
-      console.error('Failed to create AppKit modal:', error)
+      console.error('Failed to create AppKit modal:', error);
       // Don't let initialization failure break the app
-      console.warn('Wallet connection may be limited due to initialization error')
+      console.warn('Wallet connection may be limited due to initialization error');
     }
-    
+
     // Subscribe to account changes
     if (modal.value) {
-      
       // Debounce to prevent duplicate events
-      let updateTimeout = null
+      let updateTimeout = null;
       const updateWalletState = (isConnected, address, chainId) => {
-        clearTimeout(updateTimeout)
+        clearTimeout(updateTimeout);
         updateTimeout = setTimeout(() => {
           if (isConnected && address) {
-            walletStore.evmWallet.connected = true
-            walletStore.evmWallet.address = address
-            walletStore.evmWallet.chainId = chainId
-            console.log('EVM wallet connected:', address)
+            walletStore.evmWallet.connected = true;
+            walletStore.evmWallet.address = address;
+            walletStore.evmWallet.chainId = chainId;
+            console.log('EVM wallet connected:', address);
           } else {
-            walletStore.evmWallet.connected = false
-            walletStore.evmWallet.address = null
-            walletStore.evmWallet.chainId = null
-            console.log('EVM wallet disconnected')
+            walletStore.evmWallet.connected = false;
+            walletStore.evmWallet.address = null;
+            walletStore.evmWallet.chainId = null;
+            console.log('EVM wallet disconnected');
           }
-        }, 100)
-      }
-      
+        }, 100);
+      };
+
       // Subscribe to account changes
       if (modal.value.subscribeAccount) {
         modal.value.subscribeAccount((account) => {
           // Only log significant changes
           if (account.status === 'connected' || account.status === 'disconnected') {
-            console.log('Account status:', account.status, account.address)
+            console.log('Account status:', account.status, account.address);
           }
-          updateWalletState(account.isConnected, account.address, account.chainId)
-        })
+          updateWalletState(account.isConnected, account.address, account.chainId);
+        });
       }
-      
+
       // Check initial state after a brief delay
       setTimeout(() => {
         if (modal.value.getAccount) {
-          const account = modal.value.getAccount()
-          if (account && account.isConnected && account.address) {
-            console.log('Initial account connected:', account.address)
-            updateWalletState(true, account.address, account.chainId)
+          const account = modal.value.getAccount();
+          if (account?.isConnected && account.address) {
+            console.log('Initial account connected:', account.address);
+            updateWalletState(true, account.address, account.chainId);
           }
         }
-      }, 500)
+      }, 500);
     }
   }
-})
+});
 </script>
 
 <style scoped>

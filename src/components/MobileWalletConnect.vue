@@ -3,7 +3,7 @@
     <div class="modal-backdrop" @click="closeModal"></div>
     <div class="modal-content">
       <h5 class="modal-title">
-        <i class="fas fa-wallet me-2"></i>
+        <i class="fas fa-wallet"></i>
         Connect Mobile Wallet
       </h5>
       
@@ -65,77 +65,81 @@
 </template>
 
 <script setup>
-import { ref, inject } from 'vue'
+import { inject, ref } from 'vue';
 
-const props = defineProps({
-  walletType: String // 'cosmos' or 'evm'
-})
+const _props = defineProps({
+  walletType: String, // 'cosmos' or 'evm'
+});
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close']);
 
 // Inject the AppKit modal function
-const openAppKitModal = inject('openAppKitModal')
+const openAppKitModal = inject('openAppKitModal');
 
-const showModal = ref(true)
+const showModal = ref(true);
 
 const closeModal = () => {
-  showModal.value = false
-  emit('close')
-}
+  showModal.value = false;
+  emit('close');
+};
 
-const connectKeplrMobile = () => {
+const _connectKeplrMobile = () => {
   // For Keplr mobile, we need to use WalletConnect
   // Keplr mobile supports WalletConnect v2
-  alert('Keplr mobile connection requires WalletConnect. Please use the WalletConnect option below to connect your Keplr mobile wallet.')
-  
+  alert(
+    'Keplr mobile connection requires WalletConnect. Please use the WalletConnect option below to connect your Keplr mobile wallet.'
+  );
+
   // Alternatively, provide install link if not installed
-  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
   if (confirm('Would you like to install Keplr mobile wallet?')) {
     if (isIOS) {
-      window.open('https://apps.apple.com/app/keplr-wallet/id1567851089', '_blank')
+      window.open('https://apps.apple.com/app/keplr-wallet/id1567851089', '_blank');
     } else {
-      window.open('https://play.google.com/store/apps/details?id=com.chainapsis.keplr', '_blank')
+      window.open('https://play.google.com/store/apps/details?id=com.chainapsis.keplr', '_blank');
     }
   }
-}
+};
 
-const connectMetaMaskMobile = () => {
+const _connectMetaMaskMobile = () => {
   // For MetaMask mobile, we should use WalletConnect
   // The direct deep link approach often fails due to browser restrictions
-  if (window.ethereum && window.ethereum.isMetaMask) {
+  if (window.ethereum?.isMetaMask) {
     // MetaMask is already available (in-app browser)
     if (openAppKitModal) {
-      openAppKitModal()
+      openAppKitModal();
     }
-    closeModal()
+    closeModal();
   } else {
     // Use WalletConnect for external MetaMask app
-    alert('To connect MetaMask mobile, please use the WalletConnect option below and select MetaMask from the list of wallets.')
-    
+    alert(
+      'To connect MetaMask mobile, please use the WalletConnect option below and select MetaMask from the list of wallets.'
+    );
+
     // Optionally provide install link
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
     if (confirm('Would you like to install MetaMask mobile wallet?')) {
       if (isIOS) {
-        window.open('https://apps.apple.com/app/metamask/id1438144202', '_blank')
+        window.open('https://apps.apple.com/app/metamask/id1438144202', '_blank');
       } else {
-        window.open('https://play.google.com/store/apps/details?id=io.metamask', '_blank')
+        window.open('https://play.google.com/store/apps/details?id=io.metamask', '_blank');
       }
     }
   }
-}
+};
 
-const connectRabbyMobile = () => {
+const _connectRabbyMobile = () => {
   // Rabby doesn't have a mobile app yet, use WalletConnect
-  useWalletConnect()
-}
+  useWalletConnect();
+};
 
 const useWalletConnect = () => {
   // This will trigger the Reown AppKit modal
   if (openAppKitModal) {
-    openAppKitModal()
+    openAppKitModal();
   }
-  closeModal()
-}
+  closeModal();
+};
 </script>
 
 <style scoped>
